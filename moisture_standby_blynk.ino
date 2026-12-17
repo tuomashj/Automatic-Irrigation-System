@@ -18,6 +18,7 @@ const uint8_t WINDOW_SIZE = 10;
 RTCZero rtc;
 volatile uint8_t rtcTrig = 0;
 volatile uint8_t startStop = 0;
+volatile uint8_t newStart = 0;
 
 int samples[WINDOW_SIZE];
 uint8_t sampleIndex = 0;
@@ -42,9 +43,8 @@ void blynkWait(unsigned long ms) {
 
 void connectBlynk() {
   WiFi.setTimeout(15000);
-  if (WiFi.status() != WL_CONNECTED &&
-      WiFi.begin(ssid, pass) != WL_CONNECTED) return;  // work offline
-  WiFi.noLowPowerMode();   // full power while awake
+  if (WiFi.status() != WL_CONNECTED && WiFi.begin(ssid, pass) != WL_CONNECTED) return;  // work offline
+  WiFi.noLowPowerMode();                                                                // full power while awake
   bool ok = Blynk.connect(15000);
   SerialUSB.print("Blynk connect=");
   SerialUSB.println(ok);
@@ -52,6 +52,15 @@ void connectBlynk() {
 
 void runCycle() {
   connectBlynk();
+  if (Blynk.connected()) {
+    if (newStart) {
+      Blynk.virtualWrite(V2, 0);  // discard an old Stop press
+      newStart = 0;
+    } else {
+      Blynk.syncVirtual(V2);  // fetch a press made during sleep
+    }
+    blynkWait(1000);
+  }
   for (uint8_t i = 0; i < WINDOW_SIZE; i++) {  // fresh samples
     updateAverage();
     delay(100);
@@ -95,6 +104,7 @@ void rtcISR() {
 void startISR() {
   if (!startStop) {
     startStop = 1;
+    newStart = 1;
     rtcTrig = 1;  // read immediately on start
   }
 }
@@ -104,6 +114,13 @@ void stopISR() {
   startStop = 0;
   rtcTrig = 0;
   rtc.disableAlarm();
+}
+
+BLYNK_WRITE(V2) {
+  if (param.asInt()) {
+    stopISR();                  // same as the physical button
+    Blynk.virtualWrite(V2, 0);  // release the app button
+  }
 }
 
 static void standbyInit() {
